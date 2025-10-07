@@ -1,0 +1,906 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Payload Visual Config Builder</title>
+
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Lucide Icons for a clean UI -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <!-- Leader-Line for drawing relationship lines between collections -->
+    <script src="https://cdn.jsdelivr.net/npm/leader-line-new@1.1.9/leader-line.min.js"></script>
+
+    <!-- highlight.js for syntax highlighting the generated code -->
+    <link rel="stylesheet"
+        href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/typescript.min.js"></script>
+
+    <style>
+        /* Custom styles for the app */
+        body {
+            font-family: 'Inter', sans-serif;
+            overflow: hidden;
+            /* Prevent scrolling of the whole page */
+        }
+
+        #canvas-container {
+            overflow: hidden;
+        }
+
+        #canvas {
+            background-color: #f0f2f5;
+            background-image: radial-gradient(#d1d5db 1px, transparent 0);
+            background-size: 20px 20px;
+            height: 100%;
+            width: 100%;
+            cursor: grab;
+        }
+
+        #canvas:active {
+            cursor: grabbing;
+        }
+
+        #zoom-container {
+            transform-origin: 0 0;
+            transition: transform 0.1s linear;
+        }
+
+        .leader-line {
+            stroke: #4f46e5;
+            stroke-width: 2.5;
+            z-index: 10;
+        }
+
+        .draggable-card {
+            cursor: grab;
+            position: absolute;
+            z-index: 20;
+        }
+
+        .draggable-card:grabbing {
+            cursor: grabbing;
+        }
+
+        .modal-backdrop {
+            transition: opacity 0.3s ease;
+        }
+
+        .modal-content {
+            transition: transform 0.3s ease;
+        }
+
+        .field-item {
+            cursor: grab;
+            transition: background-color 0.2s;
+        }
+
+        .field-item.dragging {
+            opacity: 0.5;
+            background: #e0e7ff;
+        }
+
+        .drop-indicator {
+            height: 4px;
+            background-color: #4f46e5;
+            border-radius: 2px;
+            margin: -2px 0;
+        }
+    </style>
+</head>
+
+<body class="bg-gray-100 antialiased">
+
+    <div class="flex flex-col md:flex-row h-screen">
+        <!-- Left Side: Visual Builder Canvas -->
+        <div id="canvas-container" class="w-full md:w-2/3 h-1/2 md:h-full relative">
+            <div
+                class="absolute top-0 left-0 w-full p-4 bg-white/80 backdrop-blur-sm z-30 border-b border-gray-200 flex items-center justify-between">
+                <h1 class="text-xl font-bold text-gray-800">Payload Visual Config Builder</h1>
+                <div class="flex gap-2">
+                    <button id="addGlobalBtn"
+                        class="bg-teal-600 text-white px-4 py-2 rounded-lg font-semibold hover:bg-teal-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-teal-500 flex items-center gap-2 transition-all">
+                        <i data-lucide="globe" class="w-5 h-5"></i>
+                        Add Global
+                    </button>
+                    <button id="addCollectionBtn"
+                        class="bg-indigo-600 text-white px-4 py-2 rounded-lg font-semibold hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 flex items-center gap-2 transition-all">
+                        <i data-lucide="plus-circle" class="w-5 h-5"></i>
+                        Add Collection
+                    </button>
+                </div>
+            </div>
+            <div id="canvas">
+                <div id="zoom-container">
+                    <!-- Collection and Global cards will be dynamically added here -->
+                </div>
+            </div>
+        </div>
+
+        <!-- Right Side: Code Viewer -->
+        <div class="w-full md:w-1/3 h-1/2 md:h-full flex flex-col bg-gray-800 shadow-lg">
+            <div class="p-4 flex justify-between items-center border-b border-gray-700">
+                <h2 class="text-lg font-semibold text-white">payload.config.ts</h2>
+                <button id="copyCodeBtn"
+                    class="bg-gray-600 text-white px-3 py-1.5 rounded-md text-sm font-medium hover:bg-gray-500 flex items-center gap-2 transition-all">
+                    <i data-lucide="copy" class="w-4 h-4"></i>
+                    <span>Copy</span>
+                </button>
+            </div>
+            <div class="flex-grow overflow-auto">
+                <pre class="h-full"><code id="code-output" class="language-typescript text-sm"></code></pre>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modals -->
+    <!-- Add/Edit Collection Modal -->
+    <div id="collectionModal"
+        class="modal-backdrop fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50 hidden opacity-0">
+        <div class="modal-content bg-white rounded-lg shadow-xl w-full max-w-2xl transform scale-95 overflow-hidden">
+            <form id="collectionForm" class="flex flex-col h-full">
+                <div class="p-6 border-b">
+                    <h3 class="text-2xl font-bold text-gray-800" id="collectionModalTitle">Add New Collection</h3>
+                </div>
+                <div class="p-6 flex-grow overflow-y-auto">
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div><label for="collectionSlug" class="label">Collection Slug</label><input type="text"
+                                id="collectionSlug" class="mt-1 block w-full input" placeholder="e.g. 'posts'" required>
+                        </div>
+                        <div><label for="adminUseAsTitle" class="label">Admin: Use as Title</label><select
+                                id="adminUseAsTitle" class="mt-1 block w-full input"></select></div>
+                        <div><label for="labelSingular" class="label">Singular Label</label><input type="text"
+                                id="labelSingular" class="mt-1 block w-full input" placeholder="Post"></div>
+                        <div><label for="labelPlural" class="label">Plural Label</label><input type="text"
+                                id="labelPlural" class="mt-1 block w-full input" placeholder="Posts"></div>
+                    </div>
+                    <div class="mt-4"><label for="adminDescription" class="label">Admin: Description</label><textarea
+                            id="adminDescription" rows="2" class="mt-1 block w-full input"
+                            placeholder="A brief description for the admin panel."></textarea></div>
+                    <div class="mt-6 border-t pt-4">
+                        <h4 class="text-md font-semibold text-gray-700 mb-2">Features</h4>
+                        <div class="grid grid-cols-2 md:grid-cols-3 gap-4">
+                            <div class="flex items-center"><input id="featureTimestamps" type="checkbox"
+                                    class="checkbox"><label for="featureTimestamps"
+                                    class="ml-2 label-text">Timestamps</label></div>
+                            <div class="flex items-center"><input id="featureVersions" type="checkbox"
+                                    class="checkbox"><label for="featureVersions"
+                                    class="ml-2 label-text">Versioning</label></div>
+                            <div class="flex items-center"><input id="featureAuth" type="checkbox"
+                                    class="checkbox"><label for="featureAuth"
+                                    class="ml-2 label-text">Authentication</label></div>
+                        </div>
+                    </div>
+                    <div class="mt-4 border-t pt-4">
+                        <h4 class="text-md font-semibold text-gray-700 mb-2">Access Control</h4><select
+                            id="accessControl" class="block w-full input">
+                            <option value="public">Public Read, Private Write</option>
+                            <option value="private">Private (Users Only)</option>
+                            <option value="adminOnly">Admin Only</option>
+                        </select>
+                    </div>
+                    <div class="mt-4 border-t pt-4">
+                        <div class="flex items-center mb-2"><input id="featureUpload" type="checkbox"
+                                class="checkbox"><label for="featureUpload"
+                                class="ml-2 font-semibold text-gray-700">Enable Uploads</label></div>
+                        <div id="uploadOptions" class="hidden space-y-3 pl-6">
+                            <div><label for="uploadStaticDir" class="label">Static Directory</label><input type="text"
+                                    id="uploadStaticDir" class="mt-1 block w-full input" placeholder="media"></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="p-4 bg-gray-50 border-t flex justify-end gap-3">
+                    <input type="hidden" id="editingCollectionId">
+                    <button type="button"
+                        class="btn-cancel px-4 py-2 bg-gray-200 text-gray-800 rounded-md hover:bg-gray-300"
+                        data-modal-id="collectionModal">Cancel</button>
+                    <button type="submit" class="px-4 py-2 bg-indigo-600 text-white rounded-md hover:bg-indigo-700">Save
+                        Collection</button>
+                </div>
+            </form>
+        </div>
+    </div>
+    <!-- Add/Edit Global Modal -->
+    <div id="globalModal"
+        class="modal-backdrop fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50 hidden opacity-0">
+        <div class="modal-content bg-white rounded-lg shadow-xl w-full max-w-lg transform scale-95 overflow-hidden">
+            <form id="globalForm" class="flex flex-col h-full">
+                <div class="p-6 border-b">
+                    <h3 class="text-2xl font-bold text-gray-800" id="globalModalTitle">Add New Global</h3>
+                </div>
+                <div class="p-6 flex-grow overflow-y-auto">
+                    <div><label for="globalSlug" class="label">Global Slug</label><input type="text" id="globalSlug"
+                            class="mt-1 block w-full input" placeholder="e.g. 'site-settings'" required></div>
+                    <div class="mt-4"><label for="globalLabel" class="label">Label</label><input type="text"
+                            id="globalLabel" class="mt-1 block w-full input" placeholder="e.g. 'Site Settings'"></div>
+                </div>
+                <div class="p-4 bg-gray-50 border-t flex justify-end gap-3">
+                    <input type="hidden" id="editingGlobalId">
+                    <button type="button"
+                        class="btn-cancel px-4 py-2 bg-gray-200 text-gray-800 rounded-md hover:bg-gray-300"
+                        data-modal-id="globalModal">Cancel</button>
+                    <button type="submit" class="px-4 py-2 bg-teal-600 text-white rounded-md hover:bg-teal-700">Save
+                        Global</button>
+                </div>
+            </form>
+        </div>
+    </div>
+    <!-- Add/Edit Field Modal -->
+    <div id="fieldModal"
+        class="modal-backdrop fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50 hidden opacity-0">
+        <div class="modal-content bg-white rounded-lg shadow-xl w-full max-w-lg transform scale-95">
+            <form id="fieldForm" class="p-6">
+                <h3 class="text-2xl font-bold mb-4 text-gray-800" id="fieldModalTitle">Add New Field</h3>
+                <input type="hidden" id="fieldPath">
+                <input type="hidden" id="fieldAction">
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div><label for="fieldName" class="label">Field Name (API Key)</label><input type="text"
+                            id="fieldName" class="input mt-1 w-full" placeholder="e.g. 'postTitle'" required></div>
+                    <div><label for="fieldLabel" class="label">Label (Display Name)</label><input type="text"
+                            id="fieldLabel" class="input mt-1 w-full" placeholder="e.g. 'Post Title'"></div>
+                </div>
+                <div class="mt-4"><label for="fieldType" class="label">Field Type</label><select id="fieldType"
+                        class="input mt-1 w-full">
+                        <option>text</option>
+                        <option>textarea</option>
+                        <option>richText</option>
+                        <option>number</option>
+                        <option>email</option>
+                        <option>checkbox</option>
+                        <option>date</option>
+                        <option>upload</option>
+                        <option>relationship</option>
+                        <option>select</option>
+                        <option>array</option>
+                        <option>group</option>
+                    </select></div>
+
+                <div id="typeSpecificOptions" class="mt-4 border-t pt-4 hidden">
+                    <h4 class="text-md font-semibold text-gray-700 mb-2">Type-Specific Options</h4>
+                    <div id="numberOptions" class="hidden grid grid-cols-2 gap-4">
+                        <div><label for="numberMin" class="label">Min Value</label><input type="number" id="numberMin"
+                                class="input mt-1 w-full"></div>
+                        <div><label for="numberMax" class="label">Max Value</label><input type="number" id="numberMax"
+                                class="input mt-1 w-full"></div>
+                    </div>
+                    <div id="arrayOptions" class="hidden grid grid-cols-2 gap-4">
+                        <div><label for="arrayMinRows" class="label">Min Rows</label><input type="number"
+                                id="arrayMinRows" class="input mt-1 w-full"></div>
+                        <div><label for="arrayMaxRows" class="label">Max Rows</label><input type="number"
+                                id="arrayMaxRows" class="input mt-1 w-full"></div>
+                    </div>
+                    <div id="selectOptions" class="hidden">
+                        <div id="selectOptionsContainer" class="space-y-2"></div>
+                        <button type="button" id="addSelectOptionBtn"
+                            class="mt-2 text-sm text-indigo-600 font-semibold p-1 rounded hover:bg-indigo-50 flex items-center gap-1"><i
+                                data-lucide="plus" class="w-4 h-4"></i> Add Option</button>
+                    </div>
+                </div>
+
+                <div id="relationshipOptions" class="mt-4 hidden space-y-4 border-t pt-4">
+                    <div><label for="relationTo" class="label">Relation To</label><select id="relationTo"
+                            class="input mt-1 w-full"></select></div>
+                    <div class="flex items-center"><input id="relationHasMany" type="checkbox" class="checkbox"><label
+                            for="relationHasMany" class="ml-2 label-text">Has Many</label></div>
+                </div>
+
+                <div class="mt-6 border-t pt-4">
+                    <h4 class="text-md font-semibold text-gray-700 mb-2">General Options</h4>
+                    <div class="grid grid-cols-2 gap-4">
+                        <div class="flex items-center"><input id="fieldRequired" type="checkbox" class="checkbox"><label
+                                for="fieldRequired" class="ml-2 label-text">Required</label></div>
+                        <div class="flex items-center"><input id="fieldAdminUnique" type="checkbox"
+                                class="checkbox"><label for="fieldAdminUnique" class="ml-2 label-text">Unique</label>
+                        </div>
+                        <div class="flex items-center"><input id="fieldIndexed" type="checkbox" class="checkbox"><label
+                                for="fieldIndexed" class="ml-2 label-text">Index</label></div>
+                        <div class="flex items-center"><input id="fieldAdminReadOnly" type="checkbox"
+                                class="checkbox"><label for="fieldAdminReadOnly" class="ml-2 label-text">Read
+                                Only</label></div>
+                    </div>
+                    <div class="mt-4"><label for="fieldAdminDescription" class="label">Admin: Tooltip</label><input
+                            type="text" id="fieldAdminDescription" class="input mt-1 w-full"
+                            placeholder="Help text for this field"></div>
+                </div>
+
+                <div class="mt-6 flex justify-end gap-3">
+                    <button type="button"
+                        class="btn-cancel px-4 py-2 bg-gray-200 text-gray-800 rounded-md hover:bg-gray-300"
+                        data-modal-id="fieldModal">Cancel</button>
+                    <button type="submit" class="px-4 py-2 bg-indigo-600 text-white rounded-md hover:bg-indigo-700">Save
+                        Field</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        function addInputStyles() {
+            const style = document.createElement('style');
+            style.textContent = `
+            .input { @apply block w-full px-3 py-2 bg-white border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm; }
+            .checkbox { @apply h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500; }
+            .label { @apply block text-sm font-medium text-gray-700; }
+            .label-text { @apply block text-sm text-gray-900; }
+        `;
+            document.head.appendChild(style);
+        }
+        addInputStyles();
+
+        document.addEventListener('DOMContentLoaded', () => {
+            lucide.createIcons();
+            const canvasContainer = document.getElementById('canvas-container');
+            const canvas = document.getElementById('canvas');
+            const zoomContainer = document.getElementById('zoom-container');
+            const codeOutput = document.getElementById('code-output');
+
+            let collections = [];
+            let globals = [];
+            let lines = [];
+            let draggedElement = null, dragOffsetX = 0, dragOffsetY = 0;
+            let draggedFieldPath = null;
+
+            let zoomLevel = 1;
+            let pan = { x: 0, y: 0, isPanning: false, startX: 0, startY: 0 };
+
+            const defaultCollection = () => ({ id: generateId(), type: 'collection', slug: '', position: { x: 50 + (collections.length % 5) * 320, y: 50 + Math.floor(collections.length / 5) * 250 }, labels: { singular: '', plural: '' }, admin: { useAsTitle: '', description: '' }, features: { timestamps: true, versions: false, auth: false }, access: 'public', upload: { enabled: false, staticDir: 'media' }, fields: [] });
+            const defaultGlobal = () => ({ id: generateId(), type: 'global', slug: '', position: { x: 50, y: 50 + (globals.length * 200) }, label: '', fields: [] });
+            const defaultField = () => ({ name: '', label: '', type: 'text', required: false, unique: false, indexed: false, relationTo: undefined, hasMany: false, admin: { readOnly: false, description: '' }, fields: [], options: [], min: null, max: null, minRows: null, maxRows: null });
+
+            const generateId = () => `id_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+            const toPascalCase = (str) => str ? str.replace(/(^\w|-\w)/g, (c) => c.replace(/[-_]/, '').toUpperCase()) : '';
+            const showModal = (modalId) => { const modal = document.getElementById(modalId); modal.classList.remove('hidden'); setTimeout(() => { modal.classList.remove('opacity-0'); modal.querySelector('.modal-content').classList.remove('scale-95'); }, 10); };
+            const hideModal = (modalId) => { const modal = document.getElementById(modalId); modal.classList.add('opacity-0'); modal.querySelector('.modal-content').classList.add('scale-95'); setTimeout(() => modal.classList.add('hidden'), 300); };
+
+            function render() {
+                zoomContainer.innerHTML = '';
+                [...collections, ...globals].forEach(item => {
+                    const card = document.createElement('div');
+                    card.id = item.id;
+                    card.className = 'draggable-card bg-white rounded-lg shadow-md min-w-[300px] border border-gray-200';
+                    card.style.left = `${item.position.x}px`; card.style.top = `${item.position.y}px`;
+
+                    const isCollection = item.type === 'collection';
+                    const headerColor = isCollection ? 'indigo' : 'teal';
+                    const headerIcon = isCollection ? 'database' : 'globe';
+
+                    card.innerHTML = `
+                    <div class="p-3 bg-gray-50 rounded-t-lg border-b border-gray-200 flex justify-between items-center">
+                        <h4 class="font-bold text-lg text-gray-800 flex items-center gap-2"><i data-lucide="${headerIcon}" class="w-5 h-5 text-${headerColor}-600"></i>${item.slug}</h4>
+                        <div class="flex items-center gap-1">
+                            <button class="edit-btn p-1 rounded hover:bg-gray-200" data-id="${item.id}" data-type="${item.type}"><i data-lucide="pencil" class="w-4 h-4 text-gray-600 pointer-events-none"></i></button>
+                            <button class="delete-btn p-1 rounded hover:bg-gray-200" data-id="${item.id}" data-type="${item.type}"><i data-lucide="trash-2" class="w-4 h-4 text-red-500 pointer-events-none"></i></button>
+                        </div>
+                    </div>
+                    <ul class="fields-list divide-y divide-gray-200" data-path="${item.id}">${generateFieldsHtml(item.fields, item.id)}</ul>
+                    <div class="p-2 border-t border-gray-200">
+                        <button class="add-field-btn w-full text-left text-sm text-${headerColor}-600 font-semibold p-2 rounded hover:bg-${headerColor}-50 flex items-center gap-2" data-path="${item.id}"><i data-lucide="plus" class="w-4 h-4"></i> Add Field</button>
+                    </div>`;
+                    zoomContainer.appendChild(card);
+                });
+                lucide.createIcons();
+                renderLines();
+                generateAndDisplayCode();
+            }
+
+            const fieldTypeIcons = { text: 'text-cursor-input', textarea: 'pilcrow', richText: 'file-text', number: 'hash', email: 'at-sign', checkbox: 'check-square', date: 'calendar-days', upload: 'upload', relationship: 'link', select: 'chevron-down-square', array: 'list', group: 'box-select', default: 'binary' };
+
+            function generateFieldsHtml(fields, path) {
+                return fields.map((field, i) => {
+                    const currentPath = `${path},${i}`;
+                    const isNestable = field.type === 'group' || field.type === 'array';
+                    const subFieldsHtml = (isNestable) ? `
+                    <div class="mt-2 pt-2 border-t border-dashed">
+                        ${(field.fields && field.fields.length > 0) ? `<p class="text-xs font-semibold text-gray-500 uppercase px-3 pb-1">Sub-Fields</p>` : ''}
+                        <ul class="fields-list pl-3" data-path="${currentPath}">${generateFieldsHtml(field.fields || [], currentPath)}</ul>
+                    </div>
+                ` : '';
+                    const iconName = fieldTypeIcons[field.type] || fieldTypeIcons.default;
+                    return `
+                    <li class="field-item py-2 px-3 hover:bg-gray-50" draggable="true" data-path="${currentPath}">
+                        <div class="flex justify-between items-center pointer-events-none">
+                            <div class="flex items-center gap-2">
+                                <i data-lucide="${iconName}" class="w-4 h-4 text-gray-400"></i>
+                                <span class="font-mono text-sm text-gray-700">${field.name}</span>
+                                <span class="text-xs text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded">${field.type}</span>
+                            </div>
+                            <div class="flex items-center gap-1 pointer-events-auto">
+                                ${isNestable ? `<button class="add-field-btn p-1 rounded hover:bg-gray-200" data-path="${currentPath}"><i data-lucide="folder-plus" class="w-3 h-3 text-blue-500 pointer-events-none"></i></button>` : ''}
+                                <button class="edit-field-btn p-1 rounded hover:bg-gray-200" data-path="${currentPath}"><i data-lucide="pencil" class="w-3 h-3 text-gray-500 pointer-events-none"></i></button>
+                                <button class="delete-field-btn p-1 rounded hover:bg-gray-200" data-path="${currentPath}"><i data-lucide="trash-2" class="w-3 h-3 text-red-500 pointer-events-none"></i></button>
+                            </div>
+                        </div>
+                        ${subFieldsHtml}
+                    </li>`;
+                }).join('');
+            }
+
+            function generateAndDisplayCode() {
+                const generateFieldsCode = (fields, indent) => {
+                    return fields.map(f => {
+                        const fieldProps = [`name: '${f.name}'`, `type: '${f.type}'`];
+                        if (f.label) fieldProps.push(`label: '${f.label}'`);
+                        if (f.required) fieldProps.push(`required: true`);
+                        if (f.unique) fieldProps.push(`unique: true`);
+                        if (f.indexed) fieldProps.push(`db: { index: true }`);
+
+                        if (f.type === 'number') {
+                            if (f.min) fieldProps.push(`min: ${f.min}`);
+                            if (f.max) fieldProps.push(`max: ${f.max}`);
+                        }
+                        if (f.type === 'array') {
+                            if (f.minRows) fieldProps.push(`minRows: ${f.minRows}`);
+                            if (f.maxRows) fieldProps.push(`maxRows: ${f.maxRows}`);
+                        }
+                        if (f.type === 'select' && f.options.length > 0) {
+                            const optionsCode = f.options.map(o => ` { label: '${o.label.replace(/'/g, "\\'")}', value: '${o.value.replace(/'/g, "\\'")}' }`).join(',\n' + indent + '    ');
+                            fieldProps.push(`options: [\n${indent}    ${optionsCode}\n${indent}  ]`);
+                        }
+
+                        if ((f.type === 'relationship' || f.type === 'upload') && f.relationTo) {
+                            fieldProps.push(`relationTo: '${f.relationTo}'`);
+                            if (f.hasMany) fieldProps.push(`hasMany: true`);
+                        }
+                        if ((f.type === 'group' || f.type === 'array') && f.fields?.length > 0) {
+                            fieldProps.push(`fields: [\n${generateFieldsCode(f.fields, indent + '  ')}\n${indent}  ]`);
+                        }
+                        const fieldAdmin = [];
+                        if (f.admin?.readOnly) fieldAdmin.push(`readOnly: true`);
+                        if (f.admin?.description) fieldAdmin.push(`description: '${f.admin.description.replace(/'/g, "\\'")}'`);
+                        if (fieldAdmin.length > 0) fieldProps.push(`admin: { ${fieldAdmin.join(', ')} }`);
+
+                        return `${indent}{ ${fieldProps.join(', ')} }`;
+                    }).join(',\n');
+                };
+
+                const collectionsCode = collections.map(c => {
+                    const config = [`  slug: '${c.slug}'`];
+                    const admin = []; if (c.admin.useAsTitle) admin.push(`    useAsTitle: '${c.admin.useAsTitle}'`); if (c.admin.description) admin.push(`    description: '${c.admin.description.replace(/'/g, "\\'")}'`); if (admin.length > 0) config.push(`  admin: {\n${admin.join(',\n')}\n  }`);
+                    if (c.access === 'private') config.push(`  access: {\n    read: () => true, // TODO: Implement custom access control\n  }`);
+                    if (c.access === 'adminOnly') config.push(`  access: {\n    read: ({ req: { user } }) => user.roles.includes('admin'), // TODO: Implement custom access control\n  }`);
+                    if (c.features.versions) config.push(`  versions: true`); if (c.features.auth) config.push(`  auth: true`);
+                    if (c.upload.enabled) { const uploadConf = []; if (c.upload.staticDir) uploadConf.push(`    staticDir: '${c.upload.staticDir}'`); config.push(`  upload: {\n${uploadConf.join(',\n')}\n  }`); }
+                    const labels = []; if (c.labels.singular) labels.push(`    singular: '${c.labels.singular}'`); if (c.labels.plural) labels.push(`    plural: '${c.labels.plural}'`); if (labels.length > 0) config.push(`  labels: {\n${labels.join(',\n')}\n  }`);
+                    config.push(`  fields: [\n${generateFieldsCode(c.fields, '    ')}\n  ]`);
+                    config.push(`  // hooks: { afterChange: [], /* ... */ }`);
+                    config.push(`  // endpoints: [ { path: '/hello', method: 'get', handler: (req, res) => res.json({ message: 'Hello, world!' }) } ]`);
+                    if (c.features.timestamps) config.push(`  timestamps: true`);
+                    return `export const ${toPascalCase(c.slug)} = {\n${config.join(',\n')}\n};`;
+                }).join('\n\n');
+
+                const globalsCode = globals.map(g => {
+                    const config = [`  slug: '${g.slug}'`];
+                    if (g.label) config.push(`  label: '${g.label}'`);
+                    config.push(`  fields: [\n${generateFieldsCode(g.fields, '    ')}\n  ]`);
+                    config.push(`  // hooks: { afterChange: [], /* ... */ }`);
+                    return `export const ${toPascalCase(g.slug)} = {\n${config.join(',\n')}\n};`;
+                }).join('\n\n');
+
+                const imports = "import { buildConfig } from 'payload/config';\n"
+                const collectionNames = collections.map(c => toPascalCase(c.slug)).filter(Boolean).join(', ');
+                const globalNames = globals.map(g => toPascalCase(g.slug)).filter(Boolean).join(', ');
+
+                const fullCode = `${imports}\n// Schemas\n${collectionsCode}\n\n${globalsCode}\n\nexport default buildConfig({\n  collections: [${collectionNames}],\n  globals: [${globalNames}],\n  // ...other config\n});`;
+                codeOutput.textContent = fullCode;
+                hljs.highlightElement(codeOutput);
+            }
+            function renderLines() {
+                lines.forEach(line => line.remove());
+                lines = [];
+                collections.forEach(c => {
+                    const processFields = (fields, startElement) => {
+                        fields.forEach(f => {
+                            if ((f.type === 'relationship' || f.type === 'upload') && f.relationTo) {
+                                const endColl = collections.find(ec => ec.slug === f.relationTo);
+                                if (startElement && endColl) {
+                                    const endElement = document.getElementById(endColl.id);
+                                    if (endElement) lines.push(new LeaderLine(startElement, endElement, { color: '#6366f1', size: 2, path: 'fluid', dash: { animation: true }, endPlug: 'arrow1' }));
+                                }
+                            }
+                            if ((f.type === 'group' || f.type === 'array') && f.fields) {
+                                processFields(f.fields, startElement);
+                            }
+                        });
+                    };
+                    processFields(c.fields, document.getElementById(c.id));
+                });
+            }
+
+            canvasContainer.addEventListener('wheel', e => {
+                e.preventDefault();
+                const rect = canvasContainer.getBoundingClientRect();
+                const mouseX = e.clientX - rect.left;
+                const mouseY = e.clientY - rect.top;
+                const zoomFactor = 1.1;
+
+                if (e.deltaY < 0) { // Zoom in
+                    const newZoom = zoomLevel * zoomFactor;
+                    if (newZoom > 2) return;
+                    pan.x = mouseX - (mouseX - pan.x) * zoomFactor;
+                    pan.y = mouseY - (mouseY - pan.y) * zoomFactor;
+                    zoomLevel = newZoom;
+                } else { // Zoom out
+                    const newZoom = zoomLevel / zoomFactor;
+                    if (newZoom < 0.2) return;
+                    pan.x = mouseX - (mouseX - pan.x) / zoomFactor;
+                    pan.y = mouseY - (mouseY - pan.y) / zoomFactor;
+                    zoomLevel = newZoom;
+                }
+                updateTransform();
+            });
+
+            canvasContainer.addEventListener('mousedown', e => {
+                if (e.button === 1) { // Middle mouse button
+                    pan.isPanning = true;
+                    pan.startX = e.clientX - pan.x;
+                    pan.startY = e.clientY - pan.y;
+                    canvas.style.cursor = 'grabbing';
+                    e.preventDefault();
+                }
+            });
+
+            canvasContainer.addEventListener('mousemove', e => {
+                if (pan.isPanning) {
+                    pan.x = e.clientX - pan.startX;
+                    pan.y = e.clientY - pan.startY;
+                    updateTransform();
+                }
+            });
+
+            canvasContainer.addEventListener('mouseup', e => {
+                if (e.button === 1) {
+                    pan.isPanning = false;
+                    canvas.style.cursor = 'grab';
+                }
+            });
+
+            function updateTransform() {
+                zoomContainer.style.transform = `translate(${pan.x}px, ${pan.y}px) scale(${zoomLevel})`;
+                renderLines();
+            }
+
+            function getFieldFromPath(path) {
+                const parts = path.split(',');
+                const rootId = parts.shift();
+                let parent = [...collections, ...globals].find(i => i.id === rootId);
+                if (!parent) return { parent: null, field: null, index: -1 };
+
+                let field = null;
+                let index = -1;
+
+                for (const part of parts) {
+                    index = parseInt(part, 10);
+                    if (!parent.fields || !parent.fields[index]) return { parent: null, field: null, index: -1 };
+                    if (parts.indexOf(part) < parts.length - 1) {
+                        parent = parent.fields[index];
+                    } else {
+                        field = parent.fields[index];
+                    }
+                }
+                return { parent, field, index };
+            }
+
+            canvas.addEventListener('dragstart', e => {
+                if (e.target.classList.contains('field-item')) {
+                    draggedFieldPath = e.target.dataset.path;
+                    e.dataTransfer.effectAllowed = 'move';
+                    setTimeout(() => e.target.classList.add('dragging'), 0);
+                }
+            });
+
+            canvas.addEventListener('dragend', e => {
+                if (e.target.classList.contains('field-item')) {
+                    e.target.classList.remove('dragging');
+                    draggedFieldPath = null;
+                    document.querySelectorAll('.drop-indicator').forEach(el => el.remove());
+                }
+            });
+
+            canvas.addEventListener('dragover', e => {
+                e.preventDefault();
+                const targetList = e.target.closest('.fields-list');
+                if (!targetList) return;
+
+                document.querySelectorAll('.drop-indicator').forEach(el => el.remove());
+                const indicator = document.createElement('div');
+                indicator.className = 'drop-indicator';
+
+                const closestLi = e.target.closest('.field-item');
+                if (closestLi && closestLi.dataset.path !== draggedFieldPath) {
+                    const rect = closestLi.getBoundingClientRect();
+                    const offsetY = e.clientY - rect.top;
+                    if (offsetY < rect.height / 2) {
+                        closestLi.parentNode.insertBefore(indicator, closestLi);
+                    } else {
+                        closestLi.parentNode.insertBefore(indicator, closestLi.nextSibling);
+                    }
+                } else if (!closestLi) {
+                    targetList.appendChild(indicator);
+                }
+            });
+
+            canvas.addEventListener('drop', e => {
+                e.preventDefault();
+                document.querySelectorAll('.drop-indicator').forEach(el => el.remove());
+                const dropTarget = e.target.closest('.fields-list');
+                if (!dropTarget || !draggedFieldPath) return;
+
+                const { parent: sourceParent, field: sourceField, index: sourceIndex } = getFieldFromPath(draggedFieldPath);
+                if (!sourceParent || !sourceField) return;
+
+                const [movedField] = sourceParent.fields.splice(sourceIndex, 1);
+
+                const targetPath = dropTarget.dataset.path;
+                const targetParent = getFieldHolderFromPath(targetPath);
+
+                let targetIndex = targetParent.fields.length;
+                const closestLi = e.target.closest('.field-item');
+                if (closestLi && closestLi.dataset.path !== draggedFieldPath) {
+                    const rect = closestLi.getBoundingClientRect();
+                    const offsetY = e.clientY - rect.top;
+                    const pathParts = closestLi.dataset.path.split(',');
+                    targetIndex = parseInt(pathParts[pathParts.length - 1], 10);
+                    if (offsetY > rect.height / 2) {
+                        targetIndex++;
+                    }
+                }
+                targetParent.fields.splice(targetIndex, 0, movedField);
+                render();
+            });
+
+            canvas.addEventListener('mousedown', e => {
+                if (e.button !== 0) return;
+                const target = e.target.closest('.draggable-card');
+                if (!target || e.target.closest('button, input, select, textarea, ul')) return;
+                draggedElement = target;
+                draggedElement.style.zIndex = "1000";
+                const rect = draggedElement.getBoundingClientRect();
+                dragOffsetX = (e.clientX - rect.left) / zoomLevel;
+                dragOffsetY = (e.clientY - rect.top) / zoomLevel;
+                document.addEventListener('mousemove', dragMove);
+                document.addEventListener('mouseup', dragEnd, { once: true });
+            });
+            function dragMove(e) { if (!draggedElement) return; e.preventDefault(); let x = (e.clientX / zoomLevel) - dragOffsetX - (pan.x / zoomLevel); let y = (e.clientY / zoomLevel) - dragOffsetY - (pan.y / zoomLevel); draggedElement.style.left = `${x}px`; draggedElement.style.top = `${y}px`; renderLines(); }
+            function dragEnd() {
+                if (!draggedElement) return;
+                const item = [...collections, ...globals].find(i => i.id === draggedElement.id);
+                if (item) { item.position.x = parseFloat(draggedElement.style.left); item.position.y = parseFloat(draggedElement.style.top); }
+                draggedElement.style.zIndex = "20"; draggedElement = null; document.removeEventListener('mousemove', dragMove);
+            }
+            function getFieldHolderFromPath(path) {
+                const parts = path.split(',');
+                const rootId = parts.shift();
+                const root = [...collections, ...globals].find(i => i.id === rootId);
+                if (!root) return null;
+                let currentLevel = root;
+                for (const index of parts) {
+                    if (!currentLevel.fields || !currentLevel.fields[index]) return null;
+                    currentLevel = currentLevel.fields[index];
+                }
+                return currentLevel;
+            }
+
+            document.body.addEventListener('click', e => {
+                const button = e.target.closest('button');
+                if (!button) return;
+                if (button.id === 'addCollectionBtn') handleAddCollectionClick();
+                else if (button.id === 'addGlobalBtn') handleAddGlobalClick();
+                else if (button.classList.contains('btn-cancel')) hideModal(button.dataset.modalId);
+                else if (button.classList.contains('edit-btn')) handleEditClick(button.dataset.id, button.dataset.type);
+                else if (button.classList.contains('delete-btn')) handleDeleteClick(button.dataset.id, button.dataset.type);
+                else if (button.classList.contains('add-field-btn')) handleAddFieldClick(button.dataset.path);
+                else if (button.classList.contains('edit-field-btn')) handleEditFieldClick(button.dataset.path);
+                else if (button.classList.contains('delete-field-btn')) handleDeleteFieldClick(button.dataset.path);
+                else if (button.id === 'addSelectOptionBtn') addSelectOptionRow();
+                else if (button.classList.contains('remove-option-btn')) button.closest('.select-option-row').remove();
+                else if (button.id === 'copyCodeBtn') { navigator.clipboard.writeText(codeOutput.textContent).then(() => { button.querySelector('span').textContent = 'Copied!'; button.querySelector('i').setAttribute('data-lucide', 'check-circle'); lucide.createIcons(); setTimeout(() => { button.querySelector('span').textContent = 'Copy'; button.querySelector('i').setAttribute('data-lucide', 'copy'); lucide.createIcons(); }, 2000); }); }
+            });
+            function handleAddCollectionClick() {
+                const form = document.getElementById('collectionForm'); form.reset();
+                document.getElementById('editingCollectionId').value = '';
+                document.getElementById('collectionModalTitle').textContent = 'Add New Collection';
+                populateTitleFieldDropdown(null);
+                showModal('collectionModal');
+            }
+            function handleAddGlobalClick() {
+                const form = document.getElementById('globalForm'); form.reset();
+                document.getElementById('editingGlobalId').value = '';
+                document.getElementById('globalModalTitle').textContent = 'Add New Global';
+                showModal('globalModal');
+            }
+            function handleEditClick(id, type) {
+                if (type === 'collection') {
+                    const collection = collections.find(c => c.id === id);
+                    if (collection) {
+                        const form = document.getElementById('collectionForm');
+                        form.querySelector('#editingCollectionId').value = collection.id;
+                        form.querySelector('#collectionModalTitle').textContent = 'Edit Collection';
+                        form.querySelector('#collectionSlug').value = collection.slug;
+                        form.querySelector('#labelSingular').value = collection.labels.singular;
+                        form.querySelector('#labelPlural').value = collection.labels.plural;
+                        populateTitleFieldDropdown(collection);
+                        form.querySelector('#adminDescription').value = collection.admin.description;
+                        form.querySelector('#featureTimestamps').checked = collection.features.timestamps;
+                        form.querySelector('#featureVersions').checked = collection.features.versions;
+                        form.querySelector('#featureAuth').checked = collection.features.auth;
+                        form.querySelector('#accessControl').value = collection.access;
+                        form.querySelector('#featureUpload').checked = collection.upload.enabled;
+                        form.querySelector('#uploadStaticDir').value = collection.upload.staticDir;
+                        form.querySelector('#uploadOptions').classList.toggle('hidden', !collection.upload.enabled);
+                        showModal('collectionModal');
+                    }
+                } else { // Global
+                    const global = globals.find(g => g.id === id);
+                    if (global) {
+                        const form = document.getElementById('globalForm');
+                        form.querySelector('#editingGlobalId').value = global.id;
+                        form.querySelector('#globalModalTitle').textContent = 'Edit Global';
+                        form.querySelector('#globalSlug').value = global.slug;
+                        form.querySelector('#globalLabel').value = global.label;
+                        showModal('globalModal');
+                    }
+                }
+            }
+            function handleDeleteClick(id, type) {
+                if (confirm(`Delete this ${type}?`)) {
+                    if (type === 'collection') {
+                        const slug = collections.find(c => c.id === id)?.slug;
+                        collections = collections.filter(c => c.id !== id);
+                        collections.forEach(c => c.fields.forEach(f => { if (f.relationTo === slug) f.relationTo = undefined; }));
+                    } else {
+                        globals = globals.filter(g => g.id !== id);
+                    }
+                    render();
+                }
+            }
+            function populateTitleFieldDropdown(collection) {
+                const select = document.getElementById('adminUseAsTitle');
+                select.innerHTML = '<option value="">id</option>';
+                if (collection) {
+                    collection.fields.filter(f => f.type === 'text' || f.type === 'email' || f.type === 'number').forEach(f => {
+                        const option = document.createElement('option');
+                        option.value = f.name; option.textContent = f.name; select.appendChild(option);
+                    });
+                    select.value = collection.admin.useAsTitle || '';
+                }
+            }
+            function handleAddFieldClick(path) {
+                const form = document.getElementById('fieldForm'); form.reset();
+                document.getElementById('fieldPath').value = path;
+                document.getElementById('fieldAction').value = 'add';
+                document.getElementById('fieldModalTitle').textContent = 'Add New Field';
+                toggleTypeSpecificOptions('text');
+                populateRelationToDropdown();
+                showModal('fieldModal');
+            }
+            function handleEditFieldClick(path) {
+                const pathParts = path.split(',');
+                const fieldIndex = pathParts.pop();
+                const parent = getFieldHolderFromPath(pathParts.join(','));
+                const field = parent?.fields?.[fieldIndex];
+                if (field) {
+                    const form = document.getElementById('fieldForm'); form.reset();
+                    document.getElementById('fieldPath').value = path;
+                    document.getElementById('fieldAction').value = 'edit';
+                    document.getElementById('fieldModalTitle').textContent = 'Edit Field';
+                    document.getElementById('fieldName').value = field.name; document.getElementById('fieldLabel').value = field.label; document.getElementById('fieldType').value = field.type;
+                    document.getElementById('fieldRequired').checked = !!field.required; document.getElementById('fieldAdminUnique').checked = !!field.unique; document.getElementById('fieldIndexed').checked = !!field.indexed;
+                    document.getElementById('fieldAdminReadOnly').checked = !!field.admin?.readOnly;
+                    document.getElementById('fieldAdminDescription').value = field.admin?.description || '';
+
+                    populateRelationToDropdown();
+                    document.getElementById('relationTo').value = field.relationTo || '';
+                    document.getElementById('relationHasMany').checked = !!field.hasMany;
+
+                    document.getElementById('numberMin').value = field.min ?? '';
+                    document.getElementById('numberMax').value = field.max ?? '';
+                    document.getElementById('arrayMinRows').value = field.minRows ?? '';
+                    document.getElementById('arrayMaxRows').value = field.maxRows ?? '';
+                    document.getElementById('selectOptionsContainer').innerHTML = '';
+                    if (field.type === 'select') (field.options || []).forEach(o => addSelectOptionRow(o));
+
+                    toggleTypeSpecificOptions(field.type);
+                    showModal('fieldModal');
+                }
+            }
+            function handleDeleteFieldClick(path) {
+                if (confirm('Delete this field and all its sub-fields?')) {
+                    const pathParts = path.split(',');
+                    const fieldIndex = pathParts.pop();
+                    const parent = getFieldHolderFromPath(pathParts.join(','));
+                    if (parent && parent.fields) { parent.fields.splice(fieldIndex, 1); render(); }
+                }
+            }
+            document.getElementById('fieldType').addEventListener('change', e => toggleTypeSpecificOptions(e.target.value));
+            function toggleTypeSpecificOptions(type) {
+                document.getElementById('typeSpecificOptions').classList.toggle('hidden', !['number', 'array', 'select'].includes(type));
+                document.getElementById('relationshipOptions').classList.toggle('hidden', !['relationship', 'upload'].includes(type));
+                document.getElementById('numberOptions').classList.toggle('hidden', type !== 'number');
+                document.getElementById('arrayOptions').classList.toggle('hidden', type !== 'array');
+                document.getElementById('selectOptions').classList.toggle('hidden', type !== 'select');
+            }
+            function populateRelationToDropdown() { const select = document.getElementById('relationTo'); select.innerHTML = '<option value="">Select a collection...</option>'; collections.forEach(c => { const option = document.createElement('option'); option.value = c.slug; option.textContent = c.slug; select.appendChild(option); }); }
+            function addSelectOptionRow(option = { label: '', value: '' }) {
+                const container = document.getElementById('selectOptionsContainer');
+                const row = document.createElement('div');
+                row.className = 'select-option-row flex items-center gap-2';
+                row.innerHTML = `<input type="text" value="${option.label}" class="input w-1/2 option-label" placeholder="Label"><input type="text" value="${option.value}" class="input w-1/2 option-value" placeholder="Value"><button type="button" class="remove-option-btn p-1 text-red-500 hover:bg-red-100 rounded"><i class="pointer-events-none" data-lucide="x"></i></button>`;
+                container.appendChild(row);
+                lucide.createIcons();
+            }
+            document.getElementById('collectionForm').addEventListener('submit', e => {
+                e.preventDefault();
+                const form = e.target;
+                const editingId = form.querySelector('#editingCollectionId').value;
+                let collection = editingId ? collections.find(c => c.id === editingId) : defaultCollection();
+                collection.slug = form.querySelector('#collectionSlug').value;
+                collection.labels.singular = form.querySelector('#labelSingular').value;
+                collection.labels.plural = form.querySelector('#labelPlural').value;
+                collection.admin.useAsTitle = form.querySelector('#adminUseAsTitle').value;
+                collection.admin.description = form.querySelector('#adminDescription').value;
+                collection.features.timestamps = form.querySelector('#featureTimestamps').checked;
+                collection.features.versions = form.querySelector('#featureVersions').checked;
+                collection.features.auth = form.querySelector('#featureAuth').checked;
+                collection.access = form.querySelector('#accessControl').value;
+                collection.upload.enabled = form.querySelector('#featureUpload').checked;
+                collection.upload.staticDir = form.querySelector('#uploadStaticDir').value;
+                if (!editingId) collections.push(collection);
+                render();
+                hideModal('collectionModal');
+            });
+            document.getElementById('globalForm').addEventListener('submit', e => {
+                e.preventDefault();
+                const form = e.target;
+                const editingId = form.querySelector('#editingGlobalId').value;
+                let global = editingId ? globals.find(g => g.id === editingId) : defaultGlobal();
+                global.slug = form.querySelector('#globalSlug').value;
+                global.label = form.querySelector('#globalLabel').value;
+                if (!editingId) globals.push(global);
+                render();
+                hideModal('globalModal');
+            });
+            document.getElementById('fieldForm').addEventListener('submit', e => {
+                e.preventDefault();
+                const form = e.target;
+                const path = form.querySelector('#fieldPath').value;
+                const action = form.querySelector('#fieldAction').value;
+
+                const fieldData = defaultField();
+                fieldData.name = form.querySelector('#fieldName').value; fieldData.label = form.querySelector('#fieldLabel').value; fieldData.type = form.querySelector('#fieldType').value;
+                fieldData.required = form.querySelector('#fieldRequired').checked; fieldData.unique = form.querySelector('#fieldAdminUnique').checked; fieldData.indexed = form.querySelector('#fieldIndexed').checked;
+                fieldData.relationTo = form.querySelector('#relationTo').value || undefined; fieldData.hasMany = form.querySelector('#relationHasMany').checked;
+                fieldData.admin.readOnly = form.querySelector('#fieldAdminReadOnly').checked; fieldData.admin.description = form.querySelector('#fieldAdminDescription').value;
+
+                fieldData.min = form.querySelector('#numberMin').value; fieldData.max = form.querySelector('#numberMax').value;
+                fieldData.minRows = form.querySelector('#arrayMinRows').value; fieldData.maxRows = form.querySelector('#arrayMaxRows').value;
+                fieldData.options = Array.from(form.querySelectorAll('.select-option-row')).map(r => ({ label: r.querySelector('.option-label').value, value: r.querySelector('.option-value').value }));
+
+                if (action === 'edit') {
+                    const pathParts = path.split(',');
+                    const fieldIndex = pathParts.pop();
+                    const parent = getFieldHolderFromPath(pathParts.join(','));
+                    if (parent && parent.fields) {
+                        const oldField = parent.fields[fieldIndex];
+                        if ((oldField.type === 'group' || oldField.type === 'array') && (fieldData.type === 'group' || fieldData.type === 'array')) { fieldData.fields = oldField.fields; }
+                        parent.fields[fieldIndex] = fieldData;
+                    }
+                } else { // 'add' action
+                    const parent = getFieldHolderFromPath(path);
+                    if (parent && parent.fields) parent.fields.push(fieldData);
+                }
+                render();
+                hideModal('fieldModal');
+            });
+
+            render();
+        });
+    </script>
+</body>
+
+</html>
